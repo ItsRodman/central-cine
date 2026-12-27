@@ -1,0 +1,7 @@
+{
+  "name": "central-cine",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "ai": { "binding": "AI" },
+  "assets": { "directory": "./public" }
+}

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>¿Qué onda con…?</title>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f8f7fa;--card:#fff;--tx:#1b1521;--mut:#6b6374;--line:#e5e0e9;--acc:#a8176f}
+@media(prefers-color-scheme:dark){:root{--bg:#121015;--card:#1c1821;--tx:#f3eff5;--mut:#a89fb0;--line:#302a37;--acc:#f27bc0;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 "Schibsted Grotesk",system-ui,sans-serif}
+header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:2}header,main,footer{padding:10px max(16px,50% - 500px)}
+h1{font-size:1.15rem;font-weight:800;margin:4px 0}h2{font-size:1.5rem;letter-spacing:-.02em}
+nav,.row{display:flex;gap:8px;overflow-x:auto;padding:4px 0}
+button,input,select{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+button{cursor:pointer;white-space:nowrap}button:hover{border-color:var(--acc)}[aria-current=true],form>button{background:var(--acc);border-color:var(--acc);color:var(--bg);font-weight:600}
+form{display:flex;flex-wrap:wrap;gap:8px}input[type=search]{flex:1;min-width:200px;padding:12px 14px}:focus-visible{outline:2px solid var(--acc)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:14px;margin:12px 0}
+.poster{padding:0;overflow:hidden;text-align:left;white-space:normal}.poster img{width:100%;aspect-ratio:2/3;object-fit:cover;display:block}.poster span{display:block;padding:8px}
+article{border-bottom:1px solid var(--line);padding:14px 0;max-width:760px}article h3{font-size:1.02rem;margin:4px 0}small{color:var(--mut)}b.tag{color:var(--acc)}a{color:var(--acc);margin-right:12px}
+footer{font-size:.78rem;color:var(--mut)}
+</style></head><body>
+<header><h1>¿Qué onda con…?</h1><nav id="nav"></nav></header>
+<main><form id="form"></form><div class="row" id="chips"></div><p id="msg" role="status"></p><div id="out"></div></main>
+<footer>Este producto usa la API de TMDB, pero no está avalado ni certificado por TMDB. Noticias: Google News. Las traducciones y etiquetas son automáticas: abre la fuente antes de contarlo como hecho.</footer>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const TABS={explorar:"Explorar",noticias:"Noticias",teorias:"Teorías",rumores:"Rumores",random:"Random",directo:"Mi directo"};
+const UNI=["marvel","dc","disney","star wars","pixar","warner","universal","sony","ghibli","a24"];
+const SRC=["cinemascomics.com","espaciomarvelita.com","as.com","sensacine.com.mx","cinepremiere.com.mx","hipertextual.com","latam.ign.com","espinof.com","tomatazos.com","fotogramas.es","variety.com","deadline.com","hollywoodreporter.com","thewrap.com","indiewire.com","collider.com","screenrant.com","comicbookmovie.com","marvel.com","starwars.com","dc.com"];
+const ymd=t=>{const d=new Date(t);return new Date(t-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+let tab="explorar",run=0,saved=[];
+try{saved=JSON.parse(localStorage.getItem("temas"))||[]}catch{}
+const store=()=>{try{localStorage.setItem("temas",JSON.stringify(saved))}catch{}nav()};
+const api=async u=>{const r=await fetch(u),d=await r.json();if(!r.ok)throw Error(d.error);return d};
+const nav=()=>$("nav").innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-tab="${k}" aria-current="${k==tab}">${v}${k=="directo"&&saved.length?` (${saved.length})`:""}</button>`).join("");
+const link=(u,t)=>/^https?:/.test(u)?`<a href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`:"";
+const save=(t,u="")=>`<button data-save="${esc(t)}" data-link="${esc(u)}">Guardar tema</button>`;
+const posters=(list,type)=>`<div class="grid">${list.map(x=>{const img=x.poster_path||x.profile_path;return `<button class="poster" data-id="${+x.id}" data-type="${x.media_type||type}">${img?`<img loading="lazy" alt="" src="https://image.tmdb.org/t/p/w342${esc(img)}">`:""}<span>${esc(x.title||x.name)}<br><small>${esc((x.release_date||x.first_air_date||x.character||"").slice(0,4*(!x.character)||60))}</small></span></button>`}).join("")}</div>`;
+function show(t,q=""){
+  tab=t;run++;nav();$("out").innerHTML=$("msg").textContent=$("chips").innerHTML="";
+  const search=`<input type="search" name="q" value="${esc(q)}" aria-label="Buscar" placeholder="Marvel, Disney, una película o un actor">`;
+  const dates=`<input type="date" name="from" aria-label="Desde" value="${ymd(Date.now()-7*864e5)}"><input type="date" name="to" aria-label="Hasta" value="${ymd(Date.now())}">`;
+  $("form").innerHTML=t=="directo"?"":t=="explorar"?search+"<button>Buscar</button>":(t=="random"?"":search+`<select name="src" aria-label="Fuente"><option value="">Todas las fuentes</option>${SRC.map(s=>`<option>${s}</option>`).join("")}</select>`)+dates+"<button>Buscar</button>";
+  if(t=="directo")return list();
+  if(t=="explorar")$("chips").innerHTML=UNI.map(u=>`<button data-uni="${u}">${u.toUpperCase()}</button>`).join("");
+  else{$("chips").innerHTML=[["Hoy",0],["7 días",7],["30 días",30]].map(([n,d])=>`<button data-days="${d}">${n}</button>`).join("");$("form").requestSubmit()}
+}
+function list(){
+  $("msg").textContent=saved.length?"":"Guarda temas desde cualquier ficha o noticia.";
+  $("out").innerHTML=(saved.length?"<button data-copy>Copiar lista</button>":"")+saved.map((s,i)=>`<article><h3>${i+1}. ${esc(s.title)}</h3>${link(s.link,"Fuente")}<button data-up="${i}">Subir</button> <button data-del="${i}">Quitar</button></article>`).join("");
+}
+async function load(task){
+  const n=++run;$("msg").textContent="Buscando en las fuentes…";$("out").innerHTML="";
+  try{const h=await task();if(n!=run)return;$("out").innerHTML=h;$("msg").textContent=h?"":"Sin resultados. Amplía las fechas o cambia la búsqueda."}
+  catch(e){if(n==run)$("msg").textContent=e.message}
+}
+const universe=(u,page=1)=>load(async()=>{const d=await api(`/api/universe?u=${encodeURIComponent(u)}&page=${page}`);return `<h2>Universo ${esc(d.name)}</h2><button data-go="noticias" data-q="${u}">Noticias de todo el universo</button> <button data-go="teorias" data-q="${u}">Teorías</button><h3>Películas</h3>${posters(d.movies,"movie")}${d.more?`<button data-uni="${u}" data-page="${page+1}">Siguiente página</button>`:""}${d.people.length?"<h3>Actores y actrices</h3>"+posters(d.people,"person"):""}`});
+const detail=(id,type)=>load(async()=>{
+  const d=await api(`/api/detail?type=${type}&id=${id}`),t=d.title||d.name,money=n=>"US$"+n.toLocaleString("es-MX");
+  const director=d.credits?.crew?.find(c=>c.job=="Director"),video=d.videos?.results?.find(v=>v.site=="YouTube");
+  const facts=[["Estreno",d.release_date||d.first_air_date],["Dirección",director?.name],["Duración",d.runtime&&d.runtime+" min"],["Presupuesto",d.budget&&money(d.budget)],["Recaudación",d.revenue&&money(d.revenue)],["Temporadas",d.number_of_seasons],["Nacimiento",d.birthday],["Lugar",d.place_of_birth]].filter(f=>f[1]);
+  let wiki="";
+  try{const w=await(await fetch(`https://es.wikipedia.org/w/api.php?origin=*&format=json&action=query&generator=search&gsrlimit=1&prop=extracts&exintro&explaintext&gsrsearch=${encodeURIComponent(t+(type=="movie"?" película":type=="tv"?" serie":""))}`)).json();const g=Object.values(w.query.pages)[0];wiki=`<p><b>Wikipedia, artículo “${esc(g.title)}”:</b> ${esc(g.extract.slice(0,900))}</p>`}catch{}
+  const work=d.combined_credits?.cast?.sort((a,b)=>b.popularity-a.popularity).slice(0,24);
+  return `<h2>${esc(t)}</h2>${save(t)} <button data-go="noticias" data-q="${esc(t)}">Noticias</button> <button data-go="teorias" data-q="${esc(t)}">Teorías</button> ${video?link("https://youtu.be/"+video.key,"Ver video"):""}<p>${esc(d.overview||d.biography)}</p>${facts.map(([k,v])=>`<b>${k}:</b> ${esc(v)}<br>`).join("")}${wiki}${work?"<h3>Trabajos</h3>"+posters(work,"movie"):"<h3>Reparto</h3>"+posters(d.credits.cast.slice(0,12),"person")+(d.recommendations?.results?.length?"<h3>Relacionadas</h3>"+posters(d.recommendations.results.slice(0,8),type):"")}`;
+});
+$("form").onsubmit=e=>{
+  e.preventDefault();const f=Object.fromEntries(new FormData(e.target)),q=(f.q||"").trim().toLowerCase();
+  if(tab=="explorar"){if(!q)return;if(UNI.includes(q))return universe(q);return load(async()=>{const d=await api("/api/search?q="+encodeURIComponent(q));const r=d.results.filter(x=>["movie","tv","person"].includes(x.media_type));return r.length?posters(r):""})}
+  if(f.from>f.to){$("msg").textContent="La fecha inicial debe ser anterior a la final.";return}
+  load(async()=>(await api("/api/news?"+new URLSearchParams({...f,mode:tab}))).items.map(x=>`<article><small><b class="tag">${x.level}</b> ${esc(x.source)}, ${x.date?new Date(x.date).toLocaleDateString("es-MX"):""}${x.original?", traducido":x.en?", en inglés":""}</small><h3>${esc(x.title)}</h3>${link(x.link,"Abrir fuente")}${save(x.title,x.link)}</article>`).join(""));
+};
+document.onclick=e=>{
+  const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+  if(d.tab)show(d.tab);
+  else if(d.go)show(d.go,d.q);
+  else if(d.uni)universe(d.uni,+d.page||1);
+  else if(d.id)detail(d.id,d.type);
+  else if(d.days){$("form").from.value=ymd(Date.now()-d.days*864e5);$("form").to.value=ymd(Date.now());$("form").requestSubmit()}
+  else if("save" in d){if(!saved.some(s=>s.title==d.save)){saved.push({title:d.save,link:d.link});store()}b.textContent="Guardado"}
+  else if(d.up>0){[saved[d.up-1],saved[d.up]]=[saved[d.up],saved[d.up-1]];store();list()}
+  else if(d.del){saved.splice(d.del,1);store();list()}
+  else if("copy" in d)navigator.clipboard.writeText(saved.map((s,i)=>`${i+1}. ${s.title} ${s.link}`).join("\n")).then(()=>b.textContent="Copiada",()=>b.textContent="No se pudo copiar");
+};
+show("explorar");
+</script></body></html>

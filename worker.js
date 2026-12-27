@@ -1,0 +1,85 @@
+import U from "./universos.js";
+const ES = ["cinemascomics.com", "espaciomarvelita.com", "as.com", "sensacine.com.mx", "cinepremiere.com.mx", "hipertextual.com", "latam.ign.com", "espinof.com", "tomatazos.com", "fotogramas.es"];
+const EN = ["variety.com", "deadline.com", "hollywoodreporter.com", "thewrap.com", "indiewire.com", "collider.com", "screenrant.com", "comicbookmovie.com", "marvel.com", "starwars.com", "dc.com"];
+const RANDOM = ["telemundo.com", "upi.com", "apnews.com", "bbc.com"];
+const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json; charset=utf-8" } });
+const clean = s => s.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&").trim();
+const tag = (x, t) => clean((x.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)) || [])[1] || "");
+
+async function feed(query, en) {
+  const lang = en ? "hl=en-US&gl=US&ceid=US:en" : "hl=es-419&gl=MX&ceid=MX:es-419";
+  try {
+    const r = await fetch(`https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${lang}`, { cf: { cacheTtl: 600, cacheEverything: true } });
+    if (!r.ok) return null;
+    return (await r.text()).split("<item>").slice(1, 41).map(x => {
+      const source = tag(x, "source"), title = tag(x, "title").replace(` - ${source}`, "");
+      const level = /rumor|insider|filtr|leak|scoop|reportedly/i.test(title) ? "Rumor" : /marvel\.com|starwars|dc\.com|disney/i.test(source) ? "Oficial" : "Prensa o sitio";
+      return { title, source, level, en, link: tag(x, "link"), date: Date.parse(tag(x, "pubDate")) || 0 };
+    });
+  } catch { return null; }
+}
+
+async function news(p, env) {
+  const text = (p.get("q") || "").slice(0, 80).replace(/["()]/g, ""), mode = p.get("mode");
+  const uni = U[text.toLowerCase()];
+  const topic = uni ? `(${uni.news.map(n => `"${n}"`).join(" OR ")})` : text && `"${text}"`;
+  let dates = "";
+  const from = p.get("from"), to = p.get("to");
+  if (Date.parse(from)) dates += ` after:${from}`;
+  if (Date.parse(to)) dates += ` before:${new Date(Date.parse(to) + 864e5).toISOString().slice(0, 10)}`;
+  const sites = list => `(${list.map(s => "site:" + s).join(" OR ")})`;
+  const only = [...ES, ...EN, ...RANDOM].find(s => s === p.get("src"));
+  const extra = { teorias: "(teoría OR teorías OR explicado)", rumores: "(rumor OR insider OR filtración)" }[mode] || "";
+  const base = `${topic || "(película OR serie)"} ${extra}`;
+  let jobs;
+  if (mode === "random") jobs = only ? [feed(`(curiosidades OR insólito OR viral) site:${only}${dates}`)] : [feed(`("noticia insólita" OR "noticia curiosa")${dates}`), feed(`curiosidades site:telemundo.com${dates}`), feed(`"odd news"${dates}`, true)];
+  else if (only) jobs = [feed(`${EN.includes(only) ? topic || "movie" : base} site:${only}${dates}`, EN.includes(only))];
+  else jobs = [feed(base + dates), feed(`${base} ${sites(ES)}${dates}`), feed(`${topic || "(movie OR series)"} ${mode === "rumores" ? "(rumor OR scoop)" : mode === "teorias" ? "theory" : ""} ${sites(EN)}${dates}`, true)];
+  const results = await Promise.all(jobs);
+  if (results.every(r => !r)) return json({ error: "Las fuentes no respondieron. Intenta en unos minutos." }, 502);
+  const seen = new Set();
+  const items = results.flatMap(r => r || []).filter(i => !seen.has(i.title) && seen.add(i.title)).sort((a, b) => b.date - a.date).slice(0, 60);
+  // Se traducen hasta 24 titulares para cuidar la cuota gratuita
+  await Promise.all(items.filter(i => i.en).slice(0, 24).map(async i => {
+    try {
+      const r = await env.AI.run("@cf/meta/m2m100-1.2b", { text: i.title, source_lang: "en", target_lang: "es" });
+      if (r.translated_text) { i.original = i.title; i.title = r.translated_text; i.en = false; }
+    } catch {}
+  }));
+  return json({ items });
+}
+
+async function tmdb(env, path, params = {}) {
+  const key = env.TMDB_TOKEN;
+  if (!key) throw new Error("Falta configurar TMDB_TOKEN en Cloudflare.");
+  const u = new URL("https://api.themoviedb.org/3" + path);
+  Object.entries({ language: "es-MX", ...params }).forEach(([k, v]) => u.searchParams.set(k, v));
+  const long = key.length > 40;
+  if (!long) u.searchParams.set("api_key", key);
+  const r = await fetch(u, long ? { headers: { authorization: `Bearer ${key}` } } : {});
+  if (!r.ok) throw new Error(`TMDB respondió ${r.status}. Revisa tu clave.`);
+  return r.json();
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url), p = url.searchParams, path = url.pathname;
+    try {
+      if (path === "/api/news") return await news(p, env);
+      if (path === "/api/search") return json(await tmdb(env, "/search/multi", { query: p.get("q") || "" }));
+      if (path === "/api/universe") {
+        const u = U[p.get("u")];
+        if (!u) return json({ error: "No encontrado" }, 404);
+        const page = Number(p.get("page")) || 1;
+        const movies = await tmdb(env, "/discover/movie", { with_companies: u.studios, sort_by: "popularity.desc", page });
+        const cast = page > 1 ? [] : await Promise.all(movies.results.slice(0, 8).map(m => tmdb(env, `/movie/${m.id}/credits`).then(c => c.cast.slice(0, 6))));
+        const people = [...new Map(cast.flat().map(a => [a.id, a])).values()].slice(0, 24);
+        return json({ name: u.name, movies: movies.results, more: page < movies.total_pages, people });
+      }
+      const type = p.get("type");
+      if (path === "/api/detail" && ["movie", "tv", "person"].includes(type))
+        return json(await tmdb(env, `/${type}/${Number(p.get("id"))}`, { append_to_response: type === "person" ? "combined_credits" : "credits,videos,recommendations" }));
+      return json({ error: "No encontrado" }, 404);
+    } catch (e) { return json({ error: e.message }, 500); }
+  }
+};
