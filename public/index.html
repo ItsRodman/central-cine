@@ -3,19 +3,20 @@
 <title>¿Qué onda con…?</title>
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#f8f7fa;--card:#fff;--tx:#1b1521;--mut:#6b6374;--line:#e5e0e9;--acc:#a8176f}
-@media(prefers-color-scheme:dark){:root{--bg:#121015;--card:#1c1821;--tx:#f3eff5;--mut:#a89fb0;--line:#302a37;--acc:#f27bc0;color-scheme:dark}}
+:root{color-scheme:dark;--bg:#000;--card:#141414;--tx:#fff;--mut:#a3a3ad;--line:#2a2a31;--acc:#8b3dff}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.55 "Schibsted Grotesk",system-ui,sans-serif}
-header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:2}header,main,footer{padding:10px max(16px,50% - 500px)}
-h1{font-size:1.15rem;font-weight:800;margin:4px 0}h2{font-size:1.5rem;letter-spacing:-.02em}
-nav,.row{display:flex;gap:8px;overflow-x:auto;padding:4px 0}
-button,input,select{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
-button{cursor:pointer;white-space:nowrap}button:hover{border-color:var(--acc)}[aria-current=true],form>button{background:var(--acc);border-color:var(--acc);color:var(--bg);font-weight:600}
-form{display:flex;flex-wrap:wrap;gap:8px}input[type=search]{flex:1;min-width:200px;padding:12px 14px}:focus-visible{outline:2px solid var(--acc)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:14px;margin:12px 0}
-.poster{padding:0;overflow:hidden;text-align:left;white-space:normal}.poster img{width:100%;aspect-ratio:2/3;object-fit:cover;display:block}.poster span{display:block;padding:8px}
-article{border-bottom:1px solid var(--line);padding:14px 0;max-width:760px}article h3{font-size:1.02rem;margin:4px 0}small{color:var(--mut)}b.tag{color:var(--acc)}a{color:var(--acc);margin-right:12px}
-footer{font-size:.78rem;color:var(--mut)}
+header{position:sticky;top:0;background:#000e;z-index:2}header,main,footer{padding:10px max(16px,50% - 600px)}
+h1{font-size:1.05rem;font-weight:800;letter-spacing:.08em;margin:4px 0}h2{font-size:clamp(1.6rem,6vw,2.6rem);font-weight:800;letter-spacing:-.02em;margin:18px 0 8px}h3{font-size:1.05rem}
+nav,.row{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:4px 0}
+button,input,select{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:4px;padding:9px 14px}
+button{cursor:pointer;white-space:nowrap}button:hover{border-color:#fff}nav button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--mut);padding:8px 4px;margin-right:12px}
+nav button[aria-current=true]{color:#fff;border-color:var(--acc)}form>button{background:#fff;border-color:#fff;color:#000;font-weight:800}
+main{background:radial-gradient(120% 320px at 50% 0,#2b0a57,#000 100%) no-repeat;min-height:70vh}
+form{display:flex;flex-wrap:wrap;gap:8px}input[type=search]{flex:1;min-width:200px;padding:13px 16px}:focus-visible{outline:2px solid #fff}
+.strip{display:grid;grid-auto-flow:column;grid-auto-columns:clamp(130px,36vw,190px);gap:10px;overflow-x:auto;scroll-snap-type:x proximity;padding:4px 0 12px}
+.poster{padding:0;overflow:hidden;text-align:left;white-space:normal;background:none;border:2px solid transparent;scroll-snap-align:start;align-self:start}.poster img{width:100%;aspect-ratio:2/3;object-fit:cover;display:block;border-radius:4px}.poster span{display:block;padding:6px 2px;font-size:.85rem}
+article{border-bottom:1px solid var(--line);padding:16px 0;max-width:780px}article h3{margin:4px 0 10px}small{color:var(--mut)}b.tag{color:#b88bff}a{color:#fff;margin-right:12px}
+footer{font-size:.75rem;color:var(--mut)}
 </style></head><body>
 <header><h1>¿Qué onda con…?</h1><nav id="nav"></nav></header>
 <main><form id="form"></form><div class="row" id="chips"></div><p id="msg" role="status"></p><div id="out"></div></main>
@@ -33,14 +34,14 @@ const api=async u=>{const r=await fetch(u),d=await r.json();if(!r.ok)throw Error
 const nav=()=>$("nav").innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-tab="${k}" aria-current="${k==tab}">${v}${k=="directo"&&saved.length?` (${saved.length})`:""}</button>`).join("");
 const link=(u,t)=>/^https?:/.test(u)?`<a href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`:"";
 const save=(t,u="")=>`<button data-save="${esc(t)}" data-link="${esc(u)}">Guardar tema</button>`;
-const posters=(list,type)=>`<div class="grid">${list.map(x=>{const img=x.poster_path||x.profile_path;return `<button class="poster" data-id="${+x.id}" data-type="${x.media_type||type}">${img?`<img loading="lazy" alt="" src="https://image.tmdb.org/t/p/w342${esc(img)}">`:""}<span>${esc(x.title||x.name)}<br><small>${esc((x.release_date||x.first_air_date||x.character||"").slice(0,4*(!x.character)||60))}</small></span></button>`}).join("")}</div>`;
+const posters=(list,type)=>`<div class="strip">${list.map(x=>{const img=x.poster_path||x.profile_path;return `<button class="poster" data-id="${+x.id}" data-type="${x.media_type||type}">${img?`<img loading="lazy" alt="" src="https://image.tmdb.org/t/p/w342${esc(img)}">`:""}<span>${esc(x.title||x.name)}<br><small>${esc((x.release_date||x.first_air_date||x.character||"").slice(0,4*(!x.character)||60))}</small></span></button>`}).join("")}</div>`;
 function show(t,q=""){
   tab=t;run++;nav();$("out").innerHTML=$("msg").textContent=$("chips").innerHTML="";
   const search=`<input type="search" name="q" value="${esc(q)}" aria-label="Buscar" placeholder="Marvel, Disney, una película o un actor">`;
   const dates=`<input type="date" name="from" aria-label="Desde" value="${ymd(Date.now()-7*864e5)}"><input type="date" name="to" aria-label="Hasta" value="${ymd(Date.now())}">`;
   $("form").innerHTML=t=="directo"?"":t=="explorar"?search+"<button>Buscar</button>":(t=="random"?"":search+`<select name="src" aria-label="Fuente"><option value="">Todas las fuentes</option>${SRC.map(s=>`<option>${s}</option>`).join("")}</select>`)+dates+"<button>Buscar</button>";
   if(t=="directo")return list();
-  if(t=="explorar")$("chips").innerHTML=UNI.map(u=>`<button data-uni="${u}">${u.toUpperCase()}</button>`).join("");
+  if(t=="explorar"){$("chips").innerHTML=UNI.map(u=>`<button data-uni="${u}">${u.toUpperCase()}</button>`).join("");home()}
   else{$("chips").innerHTML=[["Hoy",0],["7 días",7],["30 días",30]].map(([n,d])=>`<button data-days="${d}">${n}</button>`).join("");$("form").requestSubmit()}
 }
 function list(){
@@ -52,9 +53,26 @@ async function load(task){
   try{const h=await task();if(n!=run)return;$("out").innerHTML=h;$("msg").textContent=h?"":"Sin resultados. Amplía las fechas o cambia la búsqueda."}
   catch(e){if(n==run)$("msg").textContent=e.message}
 }
+const home=()=>load(async()=>(await api("/api/home")).rows.map(([n,l])=>`<h3>${n}</h3>${posters(l,"movie")}`).join(""));
+const ALIAS={"marvel studios":"marvel","dc comics":"dc","dc studios":"dc","starwars":"star wars","warner bros":"warner","studio ghibli":"ghibli","walt disney":"disney"};
+async function news(f){
+  await load(async()=>{
+    const {items}=await api("/api/news?"+new URLSearchParams(f));
+    const n=run;setTimeout(()=>translate(items,n));
+    return items.map((x,i)=>`<article><small><b class="tag">${x.level}</b> ${esc(x.source)}, ${x.date?new Date(x.date).toLocaleDateString("es-MX"):""}${x.en?`<span id="l${i}">, en inglés</span>`:""}</small><h3 id="t${i}">${esc(x.title)}</h3>${link(x.link,"Abrir fuente")}<span id="s${i}">${save(x.title,x.link)}</span></article>`).join("");
+  });
+}
+async function translate(items,n){
+  const en=items.map((x,i)=>[x,i]).filter(([x])=>x.en).slice(0,20);
+  if(!en.length||n!=run)return;
+  try{const r=await(await fetch("/api/translate",{method:"POST",body:JSON.stringify({titles:en.map(([x])=>x.title)})})).json();
+    if(n!=run)return;
+    r.titles.forEach((t,k)=>{const [x,i]=en[k];$("t"+i).textContent=t;$("l"+i).textContent=", traducido";$("s"+i).innerHTML=save(t,x.link)})}catch{}
+}
 const universe=(u,page=1)=>load(async()=>{const d=await api(`/api/universe?u=${encodeURIComponent(u)}&page=${page}`);return `<h2>Universo ${esc(d.name)}</h2><button data-go="noticias" data-q="${u}">Noticias de todo el universo</button> <button data-go="teorias" data-q="${u}">Teorías</button><h3>Películas</h3>${posters(d.movies,"movie")}${d.more?`<button data-uni="${u}" data-page="${page+1}">Siguiente página</button>`:""}${d.people.length?"<h3>Actores y actrices</h3>"+posters(d.people,"person"):""}`});
 const detail=(id,type)=>load(async()=>{
   const d=await api(`/api/detail?type=${type}&id=${id}`),t=d.title||d.name,money=n=>"US$"+n.toLocaleString("es-MX");
+  if(type=="collection")return `<h2>${esc(t)}</h2>${save(t)}<p>${esc(d.overview)}</p>${posters(d.parts,"movie")}`;
   const director=d.credits?.crew?.find(c=>c.job=="Director"),video=d.videos?.results?.find(v=>v.site=="YouTube");
   const facts=[["Estreno",d.release_date||d.first_air_date],["Dirección",director?.name],["Duración",d.runtime&&d.runtime+" min"],["Presupuesto",d.budget&&money(d.budget)],["Recaudación",d.revenue&&money(d.revenue)],["Temporadas",d.number_of_seasons],["Nacimiento",d.birthday],["Lugar",d.place_of_birth]].filter(f=>f[1]);
   let wiki="";
@@ -63,10 +81,10 @@ const detail=(id,type)=>load(async()=>{
   return `<h2>${esc(t)}</h2>${save(t)} <button data-go="noticias" data-q="${esc(t)}">Noticias</button> <button data-go="teorias" data-q="${esc(t)}">Teorías</button> ${video?link("https://youtu.be/"+video.key,"Ver video"):""}<p>${esc(d.overview||d.biography)}</p>${facts.map(([k,v])=>`<b>${k}:</b> ${esc(v)}<br>`).join("")}${wiki}${work?"<h3>Trabajos</h3>"+posters(work,"movie"):"<h3>Reparto</h3>"+posters(d.credits.cast.slice(0,12),"person")+(d.recommendations?.results?.length?"<h3>Relacionadas</h3>"+posters(d.recommendations.results.slice(0,8),type):"")}`;
 });
 $("form").onsubmit=e=>{
-  e.preventDefault();const f=Object.fromEntries(new FormData(e.target)),q=(f.q||"").trim().toLowerCase();
-  if(tab=="explorar"){if(!q)return;if(UNI.includes(q))return universe(q);return load(async()=>{const d=await api("/api/search?q="+encodeURIComponent(q));const r=d.results.filter(x=>["movie","tv","person"].includes(x.media_type));return r.length?posters(r):""})}
+  e.preventDefault();const f=Object.fromEntries(new FormData(e.target)),q0=(f.q||"").trim(),a0=q0.toLowerCase(),q=ALIAS[a0]||a0;
+  if(tab=="explorar"){if(!q)return;if(UNI.includes(q))return universe(q);return load(async()=>{const d=await api("/api/search?q="+encodeURIComponent(q));const r=d.results.filter(x=>["movie","tv","person"].includes(x.media_type));return (r.length?"<h3>Resultados</h3>"+posters(r):"")+(d.sagas?.length?"<h3>Sagas</h3>"+posters(d.sagas,"collection"):"")})}
   if(f.from>f.to){$("msg").textContent="La fecha inicial debe ser anterior a la final.";return}
-  load(async()=>(await api("/api/news?"+new URLSearchParams({...f,mode:tab}))).items.map(x=>`<article><small><b class="tag">${x.level}</b> ${esc(x.source)}, ${x.date?new Date(x.date).toLocaleDateString("es-MX"):""}${x.original?", traducido":x.en?", en inglés":""}</small><h3>${esc(x.title)}</h3>${link(x.link,"Abrir fuente")}${save(x.title,x.link)}</article>`).join(""));
+  news({...f,mode:tab});
 };
 document.onclick=e=>{
   const b=e.target.closest("button");if(!b)return;const d=b.dataset;
