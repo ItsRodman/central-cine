@@ -6,17 +6,42 @@ const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, header
 const clean = s => s.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&").trim();
 const tag = (x, t) => clean((x.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)) || [])[1] || "");
 
-async function feed(query, en) {
+async function google(query, en) {
   const lang = en ? "hl=en-US&gl=US&ceid=US:en" : "hl=es-419&gl=MX&ceid=MX:es-419";
   try {
     const r = await fetch(`https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${lang}`, { cf: { cacheTtl: 600, cacheEverything: true } });
-    if (!r.ok) return null;
+    if (!r.ok) { fallos.push("Google " + r.status); return null; }
     return (await r.text()).split("<item>").slice(1, 41).map(x => {
       const source = tag(x, "source"), title = tag(x, "title").replace(` - ${source}`, "");
       const level = /rumor|insider|filtr|leak|scoop|reportedly/i.test(title) ? "Rumor" : /marvel\.com|starwars|dc\.com|disney/i.test(source) ? "Oficial" : "Prensa o sitio";
       return { title, source, level, en, link: tag(x, "link"), date: Date.parse(tag(x, "pubDate")) || 0 };
     });
-  } catch { return null; }
+  } catch { fallos.push("Google sin conexión"); return null; }
+}
+
+let fallos = [];
+async function rss(name, url, en) {
+  try {
+    const r = await fetch(url, { headers: { "user-agent": "Mozilla/5.0 (compatible; CentralCine/1.0)" }, cf: { cacheTtl: 600 } });
+    if (!r.ok) { fallos.push(name + " " + r.status); return null; }
+    const list = (await r.text()).split("<item>").slice(1, 41).map(x => {
+      const title = tag(x, "title"), source = tag(x, "News:Source") || tag(x, "source") || name;
+      return { title, source, level: /rumor|insider|filtr|leak|scoop/i.test(title) ? "Rumor" : "Prensa o sitio", en, link: tag(x, "link"), date: Date.parse(tag(x, "pubDate")) || 0 };
+    });
+    if (!list.length) fallos.push(name + " vacío");
+    return list.length ? list : null;
+  } catch { fallos.push(name + " sin conexión"); return null; }
+}
+
+// Si Google News no responde, se usa Bing News y se filtran las fechas aquí
+async function feed(query, en) {
+  const first = await google(query, en);
+  if (first?.length) return first;
+  const from = Date.parse((query.match(/after:(\S+)/) || [])[1]) || 0;
+  const to = Date.parse((query.match(/before:(\S+)/) || [])[1]) || Date.now() + 864e5;
+  const q = query.replace(/(after|before):\S+/g, "").trim();
+  const list = await rss("Bing News", `https://www.bing.com/news/search?format=rss&q=${encodeURIComponent(q)}&setlang=${en ? "en-US" : "es-MX"}&cc=${en ? "US" : "MX"}`, en);
+  return list && list.filter(i => i.date >= from && i.date < to);
 }
 
 async function news(p, env) {
@@ -35,8 +60,10 @@ async function news(p, env) {
   if (mode === "random") jobs = only ? [feed(`(curiosidades OR insólito OR viral) site:${only}${dates}`)] : [feed(`("noticia insólita" OR "noticia curiosa")${dates}`), feed(`curiosidades site:telemundo.com${dates}`), feed(`"odd news"${dates}`, true)];
   else if (only) jobs = [feed(`${EN.includes(only) ? topic || "movie" : base} site:${only}${dates}`, EN.includes(only))];
   else jobs = [feed(base + dates), feed(`${base} ${sites(ES)}${dates}`), feed(`${topic || "(movie OR series)"} ${mode === "rumores" ? "(rumor OR scoop)" : mode === "teorias" ? "theory" : ""} ${sites(EN)}${dates}`, true)];
+  fallos = [];
+  if (mode === "random" && !only) jobs.push(rss("UPI Odd News", "https://rss.upi.com/news/odd_news.rss", true).then(l => l && l.filter(i => i.date >= (Date.parse(from) || 0) && i.date < (Date.parse(to) || Date.now()) + 864e5)));
   const results = await Promise.all(jobs);
-  if (results.every(r => !r)) return json({ error: "Las fuentes no respondieron. Intenta en unos minutos." }, 502);
+  if (results.every(r => !r)) return json({ error: `Las fuentes no respondieron (${[...new Set(fallos)].join(", ")}).` }, 502);
   const seen = new Set();
   const items = results.flatMap(r => r || []).filter(i => !seen.has(i.title) && seen.add(i.title)).sort((a, b) => b.date - a.date).slice(0, 60);
   // Se traducen hasta 24 titulares para cuidar la cuota gratuita
