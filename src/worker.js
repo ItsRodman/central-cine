@@ -3,13 +3,20 @@ const ES = ["cinemascomics.com", "espaciomarvelita.com", "as.com", "sensacine.co
 const EN = ["variety.com", "deadline.com", "hollywoodreporter.com", "thewrap.com", "indiewire.com", "collider.com", "screenrant.com", "comicbookmovie.com", "marvel.com", "starwars.com", "dc.com"];
 const RANDOM = ["telemundo.com", "upi.com", "apnews.com", "bbc.com"];
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json; charset=utf-8" } });
-const clean = s => s.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&").trim();
+const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", hellip: "…", iexcl: "¡", iquest: "¿", aacute: "á", eacute: "é", iacute: "í", oacute: "ó", uacute: "ú", ntilde: "ñ", uuml: "ü", Aacute: "Á", Eacute: "É", Oacute: "Ó", Ntilde: "Ñ" };
+const decode = s => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) => {
+  if (e[0] !== "#") return ENT[e] ?? m;
+  const n = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+  return n <= 0x10ffff ? String.fromCodePoint(n) : m;
+});
+// Dos pasadas: algunas fuentes codifican dos veces
+const clean = s => decode(decode(s.replace(/<!\[CDATA\[|\]\]>/g, ""))).trim();
 const tag = (x, t) => clean((x.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)) || [])[1] || "");
 
 async function google(query, en) {
   const lang = en ? "hl=en-US&gl=US&ceid=US:en" : "hl=es-419&gl=MX&ceid=MX:es-419";
   try {
-    const r = await fetch(`https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${lang}`, { cf: { cacheTtl: 600, cacheEverything: true } });
+    const r = await fetch(`https://news.google.com/rss/search?q=${encodeURIComponent(query)}&${lang}`, { cf: { cacheTtl: 600, cacheEverything: true }, signal: AbortSignal.timeout(4500) });
     if (!r.ok) { fallos.push("Google " + r.status); return null; }
     return (await r.text()).split("<item>").slice(1, 41).map(x => {
       const source = tag(x, "source"), title = tag(x, "title").replace(` - ${source}`, "");
@@ -22,7 +29,7 @@ async function google(query, en) {
 let fallos = [];
 async function rss(name, url, en) {
   try {
-    const r = await fetch(url, { headers: { "user-agent": "Mozilla/5.0 (compatible; CentralCine/1.0)" }, cf: { cacheTtl: 600 } });
+    const r = await fetch(url, { headers: { "user-agent": "Mozilla/5.0 (compatible; CentralCine/1.0)" }, cf: { cacheTtl: 600 }, signal: AbortSignal.timeout(4500) });
     if (!r.ok) { fallos.push(name + " " + r.status); return null; }
     const list = (await r.text()).split("<item>").slice(1, 41).map(x => {
       const title = tag(x, "title"), source = tag(x, "News:Source") || tag(x, "source") || name;
@@ -47,7 +54,7 @@ async function feed(query, en) {
 async function news(p, env) {
   const text = (p.get("q") || "").slice(0, 80).replace(/["()]/g, ""), mode = p.get("mode");
   const uni = U[text.toLowerCase()];
-  const topic = uni ? `(${uni.news.map(n => `"${n}"`).join(" OR ")})` : text && `"${text}"`;
+  const topic = uni ? `(${uni.news.map(n => `"${n}"`).join(" OR ")})` : text;
   let dates = "";
   const from = p.get("from"), to = p.get("to");
   if (Date.parse(from)) dates += ` after:${from}`;
@@ -66,14 +73,19 @@ async function news(p, env) {
   if (results.every(r => !r)) return json({ error: `Las fuentes no respondieron (${[...new Set(fallos)].join(", ")}).` }, 502);
   const seen = new Set();
   const items = results.flatMap(r => r || []).filter(i => !seen.has(i.title) && seen.add(i.title)).sort((a, b) => b.date - a.date).slice(0, 60);
-  // Se traducen hasta 24 titulares para cuidar la cuota gratuita
-  await Promise.all(items.filter(i => i.en).slice(0, 24).map(async i => {
-    try {
-      const r = await env.AI.run("@cf/meta/m2m100-1.2b", { text: i.title, source_lang: "en", target_lang: "es" });
-      if (r.translated_text) { i.original = i.title; i.title = r.translated_text; i.en = false; }
-    } catch {}
-  }));
   return json({ items });
+}
+
+async function translate(req, env) {
+  const titles = ((await req.json()).titles || []).slice(0, 20).map(t => String(t).slice(0, 300));
+  try {
+    const r = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", { max_tokens: 1800, temperature: 0.1, messages: [
+      { role: "system", content: "Traduce titulares de cine al español de México, de forma natural. No traduzcas nombres de personas, personajes, estudios ni títulos de películas o series. Responde solo con un arreglo JSON de textos, en el mismo orden y con la misma cantidad." },
+      { role: "user", content: JSON.stringify(titles) }] });
+    const out = typeof r.response === "string" ? JSON.parse(r.response.match(/\[[\s\S]*\]/)[0]) : r.response;
+    if (Array.isArray(out) && out.length === titles.length) return json({ titles: out.map(String) });
+  } catch {}
+  return json({ titles: [] });
 }
 
 async function tmdb(env, path, params = {}) {
@@ -89,11 +101,34 @@ async function tmdb(env, path, params = {}) {
 }
 
 export default {
-  async fetch(req, env) {
+  // Guarda las respuestas 10 minutos para que repetir una búsqueda sea inmediato
+  async fetch(req, env, ctx) {
+    const cache = globalThis.caches?.default;
+    if (req.method !== "GET" || !cache) return route(req, env);
+    const hit = await cache.match(req);
+    if (hit) return hit;
+    const res = await route(req, env);
+    if (res.ok) { const copy = new Response(res.clone().body, res); copy.headers.set("cache-control", "public, max-age=600"); ctx.waitUntil(cache.put(req, copy)); }
+    return res;
+  }
+};
+
+async function route(req, env) {
     const url = new URL(req.url), p = url.searchParams, path = url.pathname;
     try {
       if (path === "/api/news") return await news(p, env);
-      if (path === "/api/search") return json(await tmdb(env, "/search/multi", { query: p.get("q") || "" }));
+      if (path === "/api/translate" && req.method === "POST") return translate(req, env);
+      if (path === "/api/home") {
+        const [t, n, u] = await Promise.all(["/trending/all/week", "/movie/now_playing", "/movie/upcoming"].map(x => tmdb(env, x, { region: "MX" })));
+        return json({ rows: [["Tendencias de la semana", t.results], ["En cines", n.results], ["Próximamente", u.results]] });
+      }
+      if (path === "/api/search") {
+        const query = p.get("q") || "";
+        const [m, c] = await Promise.all([tmdb(env, "/search/multi", { query }), tmdb(env, "/search/collection", { query })]);
+        let found = m.results.filter(x => x.media_type !== "collection");
+        if (!found.length) found = (await tmdb(env, "/search/multi", { query, language: "en-US" })).results;
+        return json({ results: found.sort((a, b) => b.popularity - a.popularity), sagas: c.results.slice(0, 8) });
+      }
       if (path === "/api/universe") {
         const u = U[p.get("u")];
         if (!u) return json({ error: "No encontrado" }, 404);
@@ -104,9 +139,9 @@ export default {
         return json({ name: u.name, movies: movies.results, more: page < movies.total_pages, people });
       }
       const type = p.get("type");
+      if (path === "/api/detail" && type === "collection") return json(await tmdb(env, `/collection/${Number(p.get("id"))}`));
       if (path === "/api/detail" && ["movie", "tv", "person"].includes(type))
         return json(await tmdb(env, `/${type}/${Number(p.get("id"))}`, { append_to_response: type === "person" ? "combined_credits" : "credits,videos,recommendations" }));
       return json({ error: "No encontrado" }, 404);
     } catch (e) { return json({ error: e.message }, 500); }
-  }
-};
+}
