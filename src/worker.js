@@ -12,10 +12,9 @@ const decode = s => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) => {
   return n <= 0x10ffff ? String.fromCodePoint(n) : m;
 });
 
-// Dos pasadas y limpieza de HTML para descripciones legibles
+// Limpieza de HTML sin recortar el texto con "..."
 const clean = s => decode(decode((s || "").replace(/<!\[CDATA\[|\]\]>/g, ""))).trim();
 const stripHtml = s => clean(s).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-const clip = (s, n = 420) => s.length > n ? s.slice(0, n).trimEnd() + "…" : s;
 const tag = (x, t) => clean((x.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)) || [])[1] || "");
 
 const RE_RUMOR = /rumor|insider|filtraci[oó]n|filtrado|leak|scoop|reportedly/i;
@@ -41,8 +40,9 @@ async function google(query, en, mode) {
       const source = tag(x, "source");
       const title = tag(x, "title").replace(` - ${source}`, "");
       const rawDesc = stripHtml(tag(x, "description"));
-      // Google News suele repetir el título + fuente en <description>; si es idéntico, dejamos mensaje limpio
-      const description = rawDesc && !rawDesc.startsWith(title) ? clip(rawDesc) : `Nota publicada por ${source || "la fuente"}. Abre el enlace para leer el texto completo.`;
+      const description = rawDesc && rawDesc !== title
+        ? rawDesc
+        : `Nota publicada por ${source || "la fuente"}. Abre el enlace para leer el texto completo.`;
       return { title, description, source, level: classify(title, source, mode), en, link: tag(x, "link"), date: Date.parse(tag(x, "pubDate")) || 0 };
     });
   } catch { fallos.push("Google sin conexión"); return null; }
@@ -56,45 +56,12 @@ async function rss(name, url, en, mode) {
       const title = tag(x, "title");
       const source = tag(x, "News:Source") || tag(x, "source") || name;
       const rawDesc = stripHtml(tag(x, "description") || tag(x, "content:encoded"));
-      const description = rawDesc ? clip(rawDesc) : `Publicación de ${source}. Abre la fuente para ver el detalle completo.`;
+      const description = rawDesc || `Publicación de ${source}. Abre la fuente para ver el detalle completo.`;
       return { title, description, source, level: classify(title, source, mode), en, link: tag(x, "link"), date: Date.parse(tag(x, "pubDate")) || 0 };
     });
     if (!list.length) fallos.push(name + " vacío");
     return list.length ? list : null;
   } catch { fallos.push(name + " sin conexión"); return null; }
-}
-
-// Fuente directa de Reddit JSON para Teorías y Detalles Ocultos
-async function reddit(sub, query, fromMs, toMs) {
-  const endpoint = query
-    ? `https://www.reddit.com/r/${sub}/search.json?q=${encodeURIComponent(query)}&restrict_sr=1&sort=top&t=all&limit=20`
-    : `https://www.reddit.com/r/${sub}/hot.json?limit=20`;
-  try {
-    const r = await fetch(endpoint, {
-      headers: { "user-agent": "CentralCine/1.0 (https://central-cine.mianmama07.workers.dev)" },
-      cf: { cacheTtl: 900 },
-      signal: AbortSignal.timeout(4500)
-    });
-    if (!r.ok) { fallos.push(`Reddit r/${sub} ${r.status}`); return null; }
-    const data = await r.json();
-    const posts = (data?.data?.children || []).map(c => c.data).filter(d => !d.stickied);
-    return posts.map(d => {
-      const date = (d.created_utc || 0) * 1000;
-      const text = stripHtml(d.selftext || "");
-      const description = text
-        ? clip(text, 460)
-        : `Publicación visual / detalle compartido en r/${sub} (${d.score || 0} votos). Abre la fuente para ver la imagen o debate.`;
-      return {
-        title: d.title,
-        description,
-        source: `r/${sub}`,
-        level: "Teoría",
-        en: true,
-        link: `https://www.reddit.com${d.permalink}`,
-        date
-      };
-    }).filter(i => (!fromMs || i.date >= fromMs) && (!toMs || i.date < toMs));
-  } catch { fallos.push(`Reddit r/${sub} sin conexión`); return null; }
 }
 
 // Si Google News no responde, se usa Bing News y se filtran las fechas aquí
@@ -128,19 +95,24 @@ async function news(p, env) {
   if (mode === "teorias") {
     const low = text.toLowerCase();
     const isHP = /harry potter|hogwarts|dumbledore|voldemort/i.test(low);
-    // Toma los subreddits del universo si existe, o usa los generales + específicos
     const subs = new Set(uni?.subreddits || ["FanTheories", "MovieDetails"]);
     if (isHP) subs.add("harrypottertheories");
     if (/marvel|doom|secret wars|avenger|mcu|spider/i.test(low)) subs.add("MarvelTheories");
 
-    if (only === "reddit.com" || !only) {
-      subs.forEach(sub => jobs.push(reddit(sub, uni ? "" : text, 0, toMs)));
-    }
-    if (!only || only === "screenrant.com") {
-      jobs.push(rss("Screen Rant Teorías", "https://screenrant.com/tag/theory/feed/", true, "teorias").then(l => l && (!text ? l : l.filter(i => i.title.toLowerCase().includes(low) || i.description.toLowerCase().includes(low)))));
+    const redditQuery = [...subs].map(s => `site:reddit.com/r/${s}`).join(" OR ");
+    if (only === "reddit.com") {
+      jobs.push(feed(`${topic || ""} (${redditQuery})`, true, mode));
+    } else if (only) {
+      const enSite = EN.includes(only);
+      const qTerm = enSite ? `(theory OR "easter egg" OR "hidden detail" OR explained)` : `(teoría OR teorías OR "detalle oculto" OR explicado)`;
+      jobs.push(feed(`${topic || (enSite ? "movie" : "película")} ${qTerm} site:${only}${dates}`, enSite, mode));
+    } else {
+      // Combina Reddit (sin bloqueo 403), sitios de teorías en inglés y análisis en español
+      jobs.push(feed(`${topic || ""} (${redditQuery})`, true, mode));
+      jobs.push(feed(`${topic || "(movie OR series)"} (theory OR "easter egg" OR "hidden detail" OR "ending explained") (site:screenrant.com OR site:collider.com OR site:cbr.com)${dates}`, true, mode));
+      jobs.push(feed(`${topic || "(película OR serie)"} (teoría OR teorías OR "detalle oculto" OR "referencia" OR "explicado")${dates}`, false, mode));
     }
   } else if (mode === "rumores") {
-    // Exclusivo rumores, filtraciones e insiders
     const base = `${topic || "(película OR serie)"} (rumor OR insider OR filtración OR filtrado)`;
     if (only && only !== "reddit.com") jobs = [feed(`${EN.includes(only) ? (topic || "movie") + " (rumor OR leak OR scoop)" : base} site:${only}${dates}`, EN.includes(only), mode)];
     else jobs = [
@@ -157,7 +129,6 @@ async function news(p, env) {
           rss("UPI Odd News", "https://rss.upi.com/news/odd_news.rss", true, mode).then(l => l && l.filter(i => i.date >= fromMs && i.date < toMs))
         ];
   } else {
-    // Modo "noticias": excluye teorías y rumores para mantener todo limpio
     const base = `${topic || "(película OR serie)"} -teoría -teorías -rumor -filtración`;
     if (only && only !== "reddit.com") jobs = [feed(`${EN.includes(only) ? (topic || "movie") + " -theory -rumor -leak" : base} site:${only}${dates}`, EN.includes(only), mode)];
     else jobs = [
@@ -204,7 +175,6 @@ async function tmdb(env, path, params = {}) {
 }
 
 export default {
-  // Guarda las respuestas 10 minutos para que repetir una búsqueda sea inmediato
   async fetch(req, env, ctx) {
     const cache = globalThis.caches?.default;
     if (req.method !== "GET" || !cache) return route(req, env);
