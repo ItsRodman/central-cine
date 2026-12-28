@@ -181,16 +181,40 @@ async function preview(targetUrl, env) {
       signal: AbortSignal.timeout(4500)
     });
     if (!r.ok) return json({ description: "" });
-    const html = (await r.text()).slice(0, 120000);
-    const meta = (html.match(/<meta[^>]+(?:property=["']og:description["']|name=["']description["'])[^>]+content=["']([^"']+)["']/i)
-      || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property=["']og:description["']|name=["']description["'])/i) || [])[1] || "";
-    const paragraphs = [...html.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
+    const rawHtml = (await r.text()).slice(0, 120000);
+
+    // 1. Extrae la meta descripción limpia (og:description / description)
+    const metaRaw = (rawHtml.match(/<meta[^>]+(?:property=["']og:description["']|name=["']description["'])[^>]+content=["']([^"']+)["']/i)
+      || rawHtml.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property=["']og:description["']|name=["']description["'])/i) || [])[1] || "";
+    const meta = stripHtml(metaRaw);
+
+    // 2. Limpia bloques basura (scripts, estilos, menús, encabezados y pies de página)
+    const cleanHtml = rawHtml
+      .replace(/<(script|style|noscript|nav|header|footer|aside|form)[^>]*>[\s\S]*?<\/\1>/gi, " ");
+
+    // 3. Filtra párrafos reales y descarta menús, avisos o código
+    const isJunk = p =>
+      p.length < 70 ||
+      /jScripts|ChangeTheme|Dark Mode|Light Mode|Modo Oscuro|Cookies\.get|Sign In|Register|Privacy|Terms Of Service|Copyright|All Rights Reserved|function\s*\(|var\s+|=>|\{|\}|document\.|window\.|google\.com\/cse|Subscribe|Newsletter|Advertising/i.test(p);
+
+    const paragraphs = [...cleanHtml.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
       .map(m => stripHtml(m[1]))
-      .filter(p => p.length > 60)
-      .slice(0, 3)
-      .join(" ");
-    const combined = stripHtml(meta && paragraphs ? `${meta} ${paragraphs}` : (paragraphs || meta)).slice(0, 950);
-    return json({ description: combined });
+      .filter(p => !isJunk(p))
+      .slice(0, 3);
+
+    // 4. Si meta ya es un buen resumen, úsalo; si hay párrafos limpios, júntalos evitando duplicar
+    let text = meta;
+    for (const p of paragraphs) {
+      if (!text.includes(p.slice(0, 40))) text = text ? `${text} ${p}` : p;
+      if (text.length >= 650) break;
+    }
+
+    // 5. Recorta hasta 900 caracteres y cierra EXACTAMENTE en el último punto final (.)
+    text = text.slice(0, 900).trim();
+    const lastDot = text.lastIndexOf(".");
+    if (lastDot > 40) text = text.slice(0, lastDot + 1);
+
+    return json({ description: text });
   } catch {
     return json({ description: "" });
   }
