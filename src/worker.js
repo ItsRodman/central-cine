@@ -107,7 +107,6 @@ async function news(p, env) {
       const qTerm = enSite ? `(theory OR "easter egg" OR "hidden detail" OR explained)` : `(teoría OR teorías OR "detalle oculto" OR explicado)`;
       jobs.push(feed(`${topic || (enSite ? "movie" : "película")} ${qTerm} site:${only}${dates}`, enSite, mode));
     } else {
-      // Combina Reddit (sin bloqueo 403), sitios de teorías en inglés y análisis en español
       jobs.push(feed(`${topic || ""} (${redditQuery})`, true, mode));
       jobs.push(feed(`${topic || "(movie OR series)"} (theory OR "easter egg" OR "hidden detail" OR "ending explained") (site:screenrant.com OR site:collider.com OR site:cbr.com)${dates}`, true, mode));
       jobs.push(feed(`${topic || "(película OR serie)"} (teoría OR teorías OR "detalle oculto" OR "referencia" OR "explicado")${dates}`, false, mode));
@@ -151,15 +150,50 @@ async function news(p, env) {
 }
 
 async function translate(req, env) {
-  const titles = ((await req.json()).titles || []).slice(0, 20).map(t => String(t).slice(0, 300));
+  const body = await req.json();
+  const titles = (body.titles || []).slice(0, 20).map(t => String(t).slice(0, 300));
+  const descs = (body.descriptions || []).slice(0, 20).map(d => String(d).slice(0, 900));
   try {
-    const r = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", { max_tokens: 1800, temperature: 0.1, messages: [
-      { role: "system", content: "Traduce titulares de cine al español de México, de forma natural. No traduzcas nombres de personas, personajes, estudios ni títulos de películas o series. Responde solo con un arreglo JSON de textos, en el mismo orden y con la misma cantidad." },
-      { role: "user", content: JSON.stringify(titles) }] });
-    const out = typeof r.response === "string" ? JSON.parse(r.response.match(/\[[\s\S]*\]/)[0]) : r.response;
-    if (Array.isArray(out) && out.length === titles.length) return json({ titles: out.map(String) });
+    const r = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
+      max_tokens: 2800,
+      temperature: 0.1,
+      messages: [
+        { role: "system", content: "Traduce al español de México de forma natural. No traduzcas nombres de personas, personajes, estudios ni títulos de películas o series. Devuelve SOLO un objeto JSON con dos arreglos: {\"titles\":[...],\"descriptions\":[...]}, manteniendo exactamente el mismo orden y cantidad." },
+        { role: "user", content: JSON.stringify({ titles, descriptions: descs }) }
+      ]
+    });
+    const raw = typeof r.response === "string" ? JSON.parse(r.response.match(/\{[\s\S]*\}/)[0]) : r.response;
+    return json({
+      titles: Array.isArray(raw.titles) ? raw.titles.map(String) : [],
+      descriptions: Array.isArray(raw.descriptions) ? raw.descriptions.map(String) : []
+    });
   } catch {}
-  return json({ titles: [] });
+  return json({ titles: [], descriptions: [] });
+}
+
+async function preview(targetUrl, env) {
+  if (!/^https?:\/\//.test(targetUrl || "")) return json({ description: "" });
+  try {
+    const r = await fetch(targetUrl, {
+      redirect: "follow",
+      headers: { "user-agent": "Mozilla/5.0 (compatible; CentralCine/1.0)" },
+      cf: { cacheTtl: 1800 },
+      signal: AbortSignal.timeout(4500)
+    });
+    if (!r.ok) return json({ description: "" });
+    const html = (await r.text()).slice(0, 120000);
+    const meta = (html.match(/<meta[^>]+(?:property=["']og:description["']|name=["']description["'])[^>]+content=["']([^"']+)["']/i)
+      || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property=["']og:description["']|name=["']description["'])/i) || [])[1] || "";
+    const paragraphs = [...html.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
+      .map(m => stripHtml(m[1]))
+      .filter(p => p.length > 60)
+      .slice(0, 3)
+      .join(" ");
+    const combined = stripHtml(meta && paragraphs ? `${meta} ${paragraphs}` : (paragraphs || meta)).slice(0, 950);
+    return json({ description: combined });
+  } catch {
+    return json({ description: "" });
+  }
 }
 
 async function tmdb(env, path, params = {}) {
@@ -191,6 +225,7 @@ async function route(req, env) {
   try {
     if (path === "/api/news") return await news(p, env);
     if (path === "/api/translate" && req.method === "POST") return translate(req, env);
+    if (path === "/api/preview") return await preview(p.get("url"), env);
     if (path === "/api/home") {
       const [t, n, u] = await Promise.all(["/trending/all/week", "/movie/now_playing", "/movie/upcoming"].map(x => tmdb(env, x, { region: "MX" })));
       return json({ rows: [["Tendencias de la semana", t.results], ["En cines", n.results], ["Próximamente", u.results]] });
