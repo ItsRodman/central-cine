@@ -83,7 +83,7 @@ async function news(f){
     return items.map((x,i)=>{
       const c=catClass(x.level);
       const desc=x.description||x.desc||"Sin resumen disponible en el feed. Abre la fuente para leer el contenido completo.";
-      return `<details class="card" data-cat="${c}">
+      return `<details class="card" data-cat="${c}" data-url="${esc(x.link)}" data-idx="${i}" data-en="${x.en?1:0}">
         <summary class="card-head">
           <div>
             <div class="card-meta">
@@ -106,11 +106,44 @@ async function translate(items,n){
   const en=items.map((x,i)=>[x,i]).filter(([x])=>x.en).slice(0,20);
   if(!en.length||n!=run)return;
   try{
-    const r=await(await fetch("/api/translate",{method:"POST",body:JSON.stringify({titles:en.map(([x])=>x.title)})})).json();
+    const r=await(await fetch("/api/translate",{
+      method:"POST",
+      body:JSON.stringify({
+        titles:en.map(([x])=>x.title),
+        descriptions:en.map(([x])=>x.description||x.desc||"")
+      })
+    })).json();
     if(n!=run)return;
-    r.titles.forEach((t,k)=>{const [x,i]=en[k];$("t"+i).textContent=t;$("l"+i).textContent=" · traducido";$("s"+i).innerHTML=save(t,x.link)});
+    r.titles.forEach((t,k)=>{
+      const [x,i]=en[k];
+      $("t"+i).textContent=t;
+      if(r.descriptions?.[k])$("d"+i).textContent=r.descriptions[k];
+      $("l"+i).textContent=" · traducido";
+      $("s"+i).innerHTML=save(t,x.link);
+    });
   }catch{}
 }
+// Al abrir la flecha, trae más texto real desde la fuente y lo traduce si está en inglés
+document.addEventListener("toggle",async e=>{
+  const det=e.target;
+  if(!det.matches?.("details.card")||!det.open||det.dataset.loaded)return;
+  det.dataset.loaded="1";
+  const url=det.dataset.url,i=det.dataset.idx,el=$("d"+i);
+  if(!url||!el)return;
+  try{
+    const {description}=await api("/api/preview?url="+encodeURIComponent(url));
+    if(!description||description.length<=el.textContent.length)return;
+    if(det.dataset.en==="1"){
+      const r=await(await fetch("/api/translate",{
+        method:"POST",
+        body:JSON.stringify({titles:[],descriptions:[description]})
+      })).json();
+      el.textContent=r.descriptions?.[0]||description;
+    }else{
+      el.textContent=description;
+    }
+  }catch{}
+},true);
 const universe=(u,page=1)=>load(async()=>{const d=await api(`/api/universe?u=${encodeURIComponent(u)}&page=${page}`);return `<h2>Universo ${esc(d.name)}</h2><button data-go="noticias" data-q="${u}">Noticias</button> <button data-go="teorias" data-q="${u}">Teorías</button> <button data-go="rumores" data-q="${u}">Rumores</button><h3>Películas</h3>${posters(d.movies,"movie")}${d.more?`<button data-uni="${u}" data-page="${page+1}">Siguiente página</button>`:""}${d.people.length?"<h3>Actores y actrices</h3>"+posters(d.people,"person"):""}`});
 const detail=(id,type)=>load(async()=>{
   const d=await api(`/api/detail?type=${type}&id=${id}`),t=d.title||d.name,money=n=>"US$"+n.toLocaleString("es-MX");
